@@ -506,7 +506,7 @@ func (s *cdpSession) Fetch(ctx context.Context, request *FetchRequest) (*FetchRe
 		return response, err
 	}
 
-	slog.InfoContext(ctx, "A request was challenged; reopening the page.", slog.String("url", request.Url))
+	slog.InfoContext(ctx, "A request was challenged; reopening the page.", slog.Group("url", slog.String("full", request.Url)))
 	if err := s.Open(ctx, s.opened); err != nil {
 		return nil, fmt.Errorf("reopen: %w", err)
 	}

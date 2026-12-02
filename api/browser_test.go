@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,7 @@ import (
 	"github.com/altshiftab/utils_go/pkg/cdp"
 	"github.com/altshiftab/utils_go/pkg/cdp/chrome"
 	"github.com/altshiftab/utils_go/pkg/cdp/turnstile"
+	altshiftErrorLogger "github.com/altshiftab/utils_go/pkg/log/error_logger"
 	altshiftTestingCmp "github.com/altshiftab/utils_go/pkg/testing/cmp"
 )
 
@@ -382,6 +385,60 @@ func TestFetch(t *testing.T) {
 			}
 			if len(page.navigations) != testCase.wantNavigations {
 				t.Errorf("unexpected navigations: %v", page.navigations)
+			}
+		})
+	}
+}
+
+// TestFetchLogsChallenge holds the challenge's line to the shape Elasticsearch's mapping has for url, an object, as
+// the service's logger writes it: a line whose url is a string is refused whole.
+//
+//nolint:paralleltest // The line is written through slog's default logger, which the test sets.
+func TestFetchLogsChallenge(t *testing.T) {
+	ok := map[string]any{"status": 200, "url": BaseUrl + editPath, "redirected": false, "mitigated": "", "body": "<html>"}
+	challenged := map[string]any{"status": 403, "url": BaseUrl + editPath, "mitigated": "challenge", "body": "Just a moment..."}
+
+	testCases := []struct {
+		name        string
+		evaluations []any
+		want        string
+	}{
+		{name: "challenged once", evaluations: []any{challenged, ok}, want: BaseUrl + "/api/v0/list/TZx9e"},
+		{name: "challenged twice", evaluations: []any{challenged, challenged}, want: BaseUrl + "/api/v0/list/TZx9e"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			var buffer bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(altshiftErrorLogger.New(slog.NewJSONHandler(&buffer, nil)).Logger)
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			page := &fakePage{}
+			for _, value := range testCase.evaluations {
+				page.evaluations = append(page.evaluations, evaluation(t, value))
+			}
+			session := newTestSession(page)
+			session.opened = BaseUrl + editPath
+			if _, err := session.Fetch(t.Context(), &FetchRequest{Method: "GET", Url: testCase.want}); err != nil {
+				t.Fatalf("fetch: %v", err)
+			}
+
+			var line map[string]any
+			for text := range strings.SplitSeq(strings.TrimSpace(buffer.String()), "\n") {
+				var fields map[string]any
+				if err := json.Unmarshal([]byte(text), &fields); err != nil {
+					t.Fatalf("json unmarshal %q: %v", text, err)
+				}
+				if fields["msg"] == "A request was challenged; reopening the page." {
+					line = fields
+				}
+			}
+			if line == nil {
+				t.Fatalf("no line of the challenge in %q", buffer.String())
+			}
+			address, isObject := line["url"].(map[string]any)
+			if !isObject || address["full"] != testCase.want {
+				t.Errorf("url = %#v, want an object with the full address %q", line["url"], testCase.want)
 			}
 		})
 	}
