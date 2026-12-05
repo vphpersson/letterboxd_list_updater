@@ -3,7 +3,7 @@ module github.com/vphpersson/letterboxd_list_updater
 go 1.27
 
 require (
-	github.com/altshiftab/utils_go v1.145.0
+	github.com/altshiftab/utils_go v1.147.0
 	github.com/vphpersson/letterboxd_list_updater/api v0.0.10
 )
 
